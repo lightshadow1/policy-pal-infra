@@ -15,36 +15,56 @@ managed-service backends that the
 
 ## Architecture
 
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│ policy-pal-aws (Streamlit / CLI / compare_models.py)                    │
-└──────┬─────────────────┬──────────────────┬──────────────────┬──────────┘
-       │                 │                  │                  │
-       ▼                 ▼                  ▼                  ▼
- ┌───────────┐    ┌─────────────┐    ┌──────────────┐    ┌───────────────┐
- │ Comprehend│    │ Bedrock KB  │    │  Bedrock     │    │  DynamoDB +   │
- │ (PII)     │    │ (Retrieval) │    │  Guardrails  │    │  CloudWatch   │
- └─────┬─────┘    └──────┬──────┘    └──────┬───────┘    └───────┬───────┘
-       │                 │                  │                    │
-       │            ┌────▼─────┐            │                    │
-       │            │ S3 docs  │            │                    │
-       │            │ bucket   │            │                    │
-       │            └────┬─────┘            │                    │
-       │                 │                  │                    │
-       │            ┌────▼─────┐            │                    │
-       │            │ S3       │            │                    │
-       │            │ Vectors  │            │                    │
-       │            │ bucket   │            │                    │
-       │            └──────────┘            │                    │
-       │                                    │                    │
-       └────────────────┬───────────────────┴────────────────────┘
-                        │
-                ┌───────▼───────┐
-                │  Application  │
-                │   IAM role    │
-                │ (Comprehend   │
-                │  stack)       │
-                └───────────────┘
+Four CDK stacks. The `policy-pal-aws` application consumes them at
+runtime; only `KnowledgeBaseStack` has a CDK dependency on `AuditStack`.
+
+```mermaid
+flowchart TB
+    Client[["📱 policy-pal-aws<br/>Streamlit / CLI / compare_models"]]
+
+    Client -->|"detect_dominant_language<br/>detect_pii_entities"| Comp
+    Client -->|"invoke_model<br/>apply_guardrail"| Guard
+    Client -->|"retrieve()"| BKB
+    Client -->|"put_item / Query"| DDB
+    Client -->|"put_metric_data"| Dash
+
+    subgraph AuditStack ["🗂️ AuditStack"]
+        DDB[("DynamoDB<br/>policy-pal-audit-log<br/>+ user-index GSI<br/>+ source-document-index GSI")]
+        LogGrp["CW Log Group<br/>/policy-pal/queries (30d)"]
+        Dash["CW Dashboard<br/>+ Alarms (escalation, cost)"]
+        Budget["AWS Budget $50/mo"]
+        Topic((SNS<br/>policy-pal-alarms))
+        Dash --> Topic
+        Budget --> Topic
+        Topic -->|email| Email((📧))
+    end
+
+    subgraph ComprehendStack ["🪪 ComprehendStack — IAM only"]
+        AppRole["IAM Role<br/>policy-pal-app-role"]
+        Comp["Managed Policy<br/>Comprehend perms"]
+        AppRole --- Comp
+    end
+
+    subgraph GuardrailsStack ["🛡️ GuardrailsStack"]
+        Guard["Bedrock Guardrail (v1)<br/>content · topic · PII<br/>word · contextual grounding"]
+    end
+
+    subgraph KnowledgeBaseStack ["📚 KnowledgeBaseStack"]
+        BKB["Bedrock Knowledge Base<br/>SEMANTIC chunking, 500 tok"]
+        BDS["Bedrock Data Source"]
+        KbRole["KB IAM Role<br/>(inline policies)"]
+        SDocs[("S3 docs bucket<br/>policy-pal-docs-{acct}")]
+        SVec[("S3 Vectors bucket<br/>+ index, Titan v2 dim 1024")]
+        BKB --> KbRole
+        BKB --> SVec
+        BDS --> SDocs
+        BDS -->|ingest| BKB
+        KbRole -.read.-> SDocs
+        KbRole -.read/write.-> SVec
+    end
+
+    Client -.assumes.-> AppRole
+    KnowledgeBaseStack -.->|"CDK<br/>depends on"| AuditStack
 ```
 
 ## Stacks
