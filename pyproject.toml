@@ -1,0 +1,27 @@
+[project]
+name = "policy-pal-infra"
+version = "0.1.0"
+description = "AWS CDK infrastructure for Policy Pal — DynamoDB audit, Bedrock Guardrails, S3 Vectors-backed Knowledge Base, Comprehend IAM"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "aws-cdk-lib>=2.170.0",
+    "constructs>=10.0.0",
+    "boto3>=1.35.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
